@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -36,6 +37,13 @@ def load_original(device, backup_path):
     original = device.capture()
     write_json(backup_path, original)
     return original
+
+
+def prepare_display(device, backup_path):
+    """Retry an uncertain startup model before validating or creating its backup."""
+    if device.guessed:
+        device = open_display(device.base_url)
+    return device, load_original(device, backup_path)
 
 
 def mismatch_message(error, backup_path):
@@ -208,7 +216,7 @@ def main():
     last_upload = None
 
     def cycle(refresh=True):
-        nonlocal original, active_file, last_upload
+        nonlocal original, active_file, last_upload, device
         if refresh:
             store.refresh()
         snapshot = store.snapshot()
@@ -217,8 +225,8 @@ def main():
             receipts = []
             phase = "backup"
             try:
-                if original is None:
-                    original = load_original(device, backup_path)
+                if original is None or device.guessed:
+                    device, original = prepare_display(device, backup_path)
                 phase = "upload"
                 image = render_page(snapshot, 0, style)
                 name = FILES[1] if image[:4] == b"GIF8" else FILES[0]
@@ -233,7 +241,7 @@ def main():
                     active_file = name
                 write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "uploads": receipts})
                 preferences.delivered(style, True)
-            except (OSError, ValueError, KeyError) as error:
+            except (OSError, ValueError, KeyError, HTTPException) as error:
                 if isinstance(error, BackupMismatch):
                     print(mismatch_message(error, backup_path), flush=True)
                 write_json(state_dir / "display-receipt.json", {"at": int(time.time()), "style": style, "status": "error", "phase": phase,

@@ -186,6 +186,39 @@ class UltraTests(unittest.TestCase):
             port = closed.getsockname()[1]
         self.assertIs(type(open_display(f"http://127.0.0.1:{port}")), PhotoDisplay)
 
+    def test_offline_startup_recovers_ultra_without_replacing_its_backup(self):
+        with tempfile.TemporaryDirectory() as folder, serve(ultra_clock(self.state, self.calls)) as url:
+            backup = Path(folder) / "display-original.json"
+            backup.write_text(json.dumps(ULTRA_BACKUP))
+            saved = backup.read_bytes()
+            with patch.object(PhotoDisplay, "request", side_effect=OSError("offline")):
+                device = open_display(url)
+                self.assertTrue(device.guessed)
+                with self.assertRaises(BackupMismatch):
+                    live.prepare_display(device, backup)
+            self.assertEqual(backup.read_bytes(), saved)
+            self.assertEqual(self.calls, [])
+            device, original = live.prepare_display(device, backup)
+            self.assertIsInstance(device, UltraDisplay)
+            self.assertFalse(device.guessed)
+            self.assertEqual(original, ULTRA_BACKUP)
+            self.assertEqual(backup.read_bytes(), saved)
+            device.upload("tokentv.jpg", b"SAMPLE")
+            device.activate(original)
+            self.assertEqual(self.state["img"], "/image/tokentv.jpg")
+            self.assertEqual(self.state["files"]["cat.jpg"], b"CAT")
+
+    def test_confirmed_wrong_model_is_not_reprobed_or_allowed_to_replace_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            backup = Path(folder) / "display-original.json"
+            backup.write_text(json.dumps(SD_PRO_BACKUP))
+            saved = backup.read_bytes()
+            with patch("token_tv.live.open_display") as probe:
+                with self.assertRaises(BackupMismatch):
+                    live.prepare_display(UltraDisplay("http://192.0.2.1"), backup)
+                probe.assert_not_called()
+            self.assertEqual(backup.read_bytes(), saved)
+
     def test_ultra_contract_backup_upload_show_and_restore(self):
         with serve(ultra_clock(self.state, self.calls)) as url:
             display = open_display(url)

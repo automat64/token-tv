@@ -19,6 +19,7 @@ class BackupMismatch(ValueError):
 
 class PhotoDisplay:
     MODEL = "sdpro"
+    guessed = False
 
     def __init__(self, base_url):
         parsed = urlparse(base_url)
@@ -141,5 +142,6 @@ def open_display(base_url):
         _, raw = display.request("/v.json")
         model = json.loads(raw).get("m")
     except (OSError, ValueError, AttributeError, HTTPException):
-        return display  # model checked once at start; an Ultra offline at launch falls back to SD_PRO until restart
+        display.guessed = True  # Retry detection when the clock/network becomes available.
+        return display
     return UltraDisplay(base_url) if isinstance(model, str) and model.startswith("SmallTV-Ultra") else display
